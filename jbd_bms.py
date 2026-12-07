@@ -1,9 +1,12 @@
 # JBD (Xiaoxiang) BMS client over BLE: frame building/parsing and a polling client; run directly for a console readout.
 import asyncio
+import logging
 import sys
 from dataclasses import dataclass, field
 
 from bleak import BleakClient, BleakScanner
+
+log = logging.getLogger("monitor.jbd")
 
 SERVICE_UUID = "0000ff00-0000-1000-8000-00805f9b34fb"
 NOTIFY_UUID = "0000ff01-0000-1000-8000-00805f9b34fb"
@@ -81,7 +84,8 @@ class JbdBms:
         self._lock = asyncio.Lock()
 
     async def connect(self):
-        self._client = BleakClient(self.address, timeout=20.0)
+        self._client = BleakClient(self.address, timeout=20.0,
+                                   disconnected_callback=lambda _c: log.info("BLE link to %s closed", self.address))
         await self._client.connect()
         await self._client.start_notify(NOTIFY_UUID, self._on_notify)
 

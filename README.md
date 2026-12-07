@@ -51,6 +51,13 @@ py -3.13 -m unittest discover -p "test_*.py"
 
 The tests use fake BLE devices, so no BMS is needed.
 
+## Log
+
+Each app writes its events to `%LOCALAPPDATA%\JBD Monitor\monitor.log` or `%LOCALAPPDATA%\JK Monitor\monitor.log`.
+- Logged: start and exit, every status line, scans, BLE link closes, errors with a traceback.
+- Readings are logged once a minute and right after any other event.
+- The log rotates at 2 MB and keeps 5 old files.
+
 ## Build the installers
 
 See [installer/README.md](installer/README.md).

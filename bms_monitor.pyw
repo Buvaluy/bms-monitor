@@ -210,12 +210,13 @@ def tray_image(soc) -> Image.Image:
 class App(MonitorApp):
     worker_class = BmsWorker
     bms_kind = "JBD BMS"
-    window_title = "BMS Monitor"
+    window_title = "JBD BMS Monitor"
     tray_name = "bms"
     tray_idle_title = "BMS: no data"
     tray_label = "BMS"
     alert_title = "Battery alert"
     history_title = "JBD BMS: session history"
+    log_dir = "JBD Monitor"
     tray_image = staticmethod(tray_image)
 
     def __init__(self):

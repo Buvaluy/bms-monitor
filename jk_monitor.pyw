@@ -182,6 +182,7 @@ class App(MonitorApp):
     tray_label = "JK"
     alert_title = "JK battery alert"
     history_title = "JK BMS: session history"
+    log_dir = "JK Monitor"
     tray_image = staticmethod(tray_image)
 
     def __init__(self):

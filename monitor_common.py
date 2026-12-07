@@ -3,11 +3,15 @@
 import asyncio
 import ctypes
 import json
+import logging
+import os
 import queue
 import sys
 import threading
 import time
 import tkinter as tk
+from logging.handlers import RotatingFileHandler
+from pathlib import Path
 from tkinter import ttk
 
 import pystray
@@ -15,8 +19,13 @@ import pystray
 from alarm_history import LINK, AlarmHistory, HistoryWindow, clock
 from version import __version__
 
+log = logging.getLogger("monitor")
+log.addHandler(logging.NullHandler())  # no stderr output until run_app attaches the log file
+
 # A tray balloon reports a lost link only if it stays lost this long, so short drops do not notify.
 LINK_ALERT_SECONDS = 300
+# Readings arrive every 1-15 s; the log keeps the first one after any other event, then one per this interval.
+LOG_DATA_SECONDS = 60
 # The BMS is not polled while the Scan dialog is open, so an unanswered dialog closes itself to resume alarms.
 SCAN_CHOICE_SECONDS = 120
 ERROR_ALREADY_EXISTS = 183
@@ -50,6 +59,17 @@ def another_instance_running(name: str) -> bool:
     return ctypes.get_last_error() == ERROR_ALREADY_EXISTS
 
 
+def start_log(dir_name: str) -> Path:
+    """Append events to %LOCALAPPDATA%\\<dir_name>\\monitor.log, kept as 5 files of 2 MB."""
+    path = Path(os.environ.get("LOCALAPPDATA") or Path.home()) / dir_name / "monitor.log"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    handler = RotatingFileHandler(path, maxBytes=2_000_000, backupCount=5, encoding="utf-8")
+    handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s [%(threadName)s] %(message)s"))
+    log.addHandler(handler)
+    log.setLevel(logging.INFO)
+    return path
+
+
 def run_app(app_class, mutex_name: str):
     """Start app_class unless another instance holds mutex_name; --tray starts with the window hidden."""
     title = app_class.window_title
@@ -58,10 +78,20 @@ def run_app(app_class, mutex_name: str):
                                          "If you did not start it twice, check autostart for a duplicate entry.",
                                          title, 0x40)
         sys.exit(1)
+    try:
+        start_log(app_class.log_dir)
+    except OSError:
+        pass  # the monitor works without a log
+    log.info("Start %s %s, args %s", title, __version__, sys.argv[1:])
+    sys.excepthook = lambda *exc: log.critical("Unhandled exception", exc_info=exc)
+    threading.excepthook = lambda a: log.critical("Unhandled exception in %s", a.thread,
+                                                  exc_info=(a.exc_type, a.exc_value, a.exc_traceback))
     app = app_class()
+    app.root.report_callback_exception = lambda *exc: log.error("Window callback failed", exc_info=exc)
     if "--tray" in sys.argv:
         app.root.withdraw()
     app.root.mainloop()
+    log.info("Exit")
 
 
 class MonitorWorker:
@@ -92,6 +122,7 @@ class MonitorWorker:
 
     def _on_stopped(self, f):
         if not f.cancelled() and f.exception() is not None:
+            log.error("Worker stopped", exc_info=f.exception())
             self.post("status", f"Worker stopped: {f.exception()!r}; restart the monitor")
 
     async def _disconnect(self):
@@ -99,7 +130,7 @@ class MonitorWorker:
             try:
                 await self.bms.disconnect()
             except Exception:
-                pass
+                log.warning("Disconnect failed", exc_info=True)
             self.bms = None
 
     def _save(self, cfg: dict):
@@ -136,6 +167,7 @@ class MonitorWorker:
             try:
                 self.post("scan", (await self._find_all(), cfg.get("address")))
             except Exception as e:
+                log.warning("Scan failed", exc_info=True)
                 self.post("scan", ([], cfg.get("address")))
                 self.post("status", f"Scan failed: {str(e) or type(e).__name__}")
             return True
@@ -179,6 +211,7 @@ class MonitorWorker:
                         raise
                     await self._disconnect()
                 except Exception as e:
+                    log.warning("Poll failed", exc_info=True)
                     await self._disconnect()
                     delay = self.retry_seconds
                     self.post("status", f"Error: {str(e) or type(e).__name__}; "
@@ -224,9 +257,11 @@ class MonitorApp:
     tray_label = ""
     alert_title = ""
     history_title = ""
+    log_dir = ""
     tray_image = None
 
     def __init__(self):
+        self.data_logged_at = None
         self.scan_busy = False
         self.events = queue.Queue()
         self.alerted = set()
@@ -257,6 +292,13 @@ class MonitorApp:
 
     def post(self, kind: str, payload):
         """Thread-safe: queue an event and wake the Tk loop instead of polling the queue on a timer."""
+        now = time.monotonic()
+        if kind not in ("data", "frame"):
+            self.data_logged_at = None
+            log.info("%s: %.300s", kind, payload)
+        elif self.data_logged_at is None or now - self.data_logged_at >= LOG_DATA_SECONDS:
+            self.data_logged_at = now
+            log.info("%s: %.300r", kind, payload)
         self.events.put((kind, payload))
         try:
             self.root.event_generate("<<BmsEvent>>", when="tail")

@@ -1,12 +1,15 @@
 # JK (Jikong) BMS client over BLE, JK02_32S protocol (hw 19.x): request frames, frame assembly, cell-info parsing.
 # Run directly for a console readout.
 import asyncio
+import logging
 import struct
 import sys
 import time
 from dataclasses import dataclass, field
 
 from bleak import BleakClient, BleakScanner
+
+log = logging.getLogger("monitor.jk")
 
 CHAR_UUID = "0000ffe1-0000-1000-8000-00805f9b34fb"
 SERVICE_UUID = "0000ffe0-0000-1000-8000-00805f9b34fb"
@@ -162,7 +165,8 @@ class JkBms:
         dev = await BleakScanner.find_device_by_address(self.address, timeout=15.0)
         if not dev:
             raise IOError(f"{self.address} is not advertising (out of range or connected to a phone)")
-        self._client = BleakClient(dev, timeout=40.0)
+        self._client = BleakClient(dev, timeout=40.0,
+                                   disconnected_callback=lambda _c: log.info("BLE link to %s closed", self.address))
         await self._client.connect()
         await self._client.start_notify(CHAR_UUID, self._on_notify)
         self.device_info = parse_device_info(await self._request(CMD_DEVICE_INFO, TYPE_DEVICE_INFO))
